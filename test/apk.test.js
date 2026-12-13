@@ -32,8 +32,9 @@ async function fixture(t) {
 
 test('accept only an APK basename and no per-request tool path', () => {
   assert.equal(sampleName({ apk: '示例 1.apk' }), '示例 1.apk');
+  assert.equal(sampleName({ apk: 'sample-with-dex.apk' }), 'sample-with-dex.apk');
   for (const apk of ['demo', '.local.apk', 'NUL.apk', 'x.apk:stream', 'a/b.apk', '..\\x.apk', '-opt.apk', 'file.zip', null]) {
-    assert.throws(() => sampleName({ apk }));
+    assert.throws(() => sampleName({ apk }), undefined, 'Unexpectedly accepted ' + JSON.stringify(apk));
   }
   assert.throws(() => sampleName({ apk: 'ok.apk', java: 'unexpected' }));
 });

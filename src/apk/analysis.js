@@ -15,7 +15,7 @@ const limit = 256 * 1024 * 1024;
 export function sampleName(input) {
   const name = input?.apk;
   if (typeof name !== 'string' || Object.keys(input).length !== 1 || name.length > 150 ||
-      !/^[\p{L}\p{N}_-][\p{L}\p{N}_. ()-]*\.apk$/iu.test(name) ||
+      !/^[\p{L}\p{N}_][\p{L}\p{N}_. ()-]*\.apk$/iu.test(name) ||
       /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])\s*\./i.test(name)) {
     throw new InputError('仅接受样本目录中的单个 APK 文件名。');
   }
