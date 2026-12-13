@@ -1,0 +1,27 @@
+{
+  "name": "reverselab",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ReverseLab · 本地只读 APK 广告分析、CetaMesh 静态分析插件和离线证据校验",
+  "type": "module",
+  "license": "(AGPL-3.0-only AND GPL-3.0-only)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chx6418-source/CetaMash-ReverseLab.git"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "bin": {
+    "reverselab": "bin/reverselab.mjs"
+  },
+  "exports": {
+    ".": "./src/index.js",
+    "./mcp": "./src/mcp.js"
+  },
+  "scripts": {
+    "test": "node --test",
+    "start": "node bin/reverselab.mjs mcp",
+    "doctor": "node bin/reverselab.mjs doctor"
+  }
+}

@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AgentOS Windows managed capture observation receipt v2",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "const": 2
+    },
+    "runRef": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+    },
+    "leaseId": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+    },
+    "profileDigest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "method": {
+      "const": "Windows-raw-IP-socket"
+    },
+    "scope": {
+      "const": "owned-ipv4-loopback-tcp-udp"
+    },
+    "startedUtc": {
+      "type": "string",
+      "maxLength": 40
+    },
+    "readyUtc": {
+      "type": "string",
+      "maxLength": 40
+    },
+    "finishedUtc": {
+      "type": "string",
+      "maxLength": 40
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "bytes": {
+      "type": "integer",
+      "minimum": 24,
+      "maximum": 32768
+    },
+    "packetCount": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 512
+    },
+    "rawBase64": {
+      "type": "string",
+      "maxLength": 43692
+    },
+    "socketClosed": {
+      "const": true
+    },
+    "packetLoss": {
+      "const": "UNKNOWN"
+    },
+    "scriptSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "readyRaw": {
+      "type": "string",
+      "maxLength": 8192
+    },
+    "receiptRaw": {
+      "type": "string",
+      "maxLength": 8192
+    },
+    "collectorEnvelopeSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "observationSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "observationRaw": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 32768
+    },
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "environmentId",
+        "workspaceId",
+        "taskId",
+        "attemptId",
+        "sampleRef",
+        "sampleHash"
+      ],
+      "properties": {
+        "environmentId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$"
+        },
+        "taskId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$"
+        },
+        "attemptId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$"
+        },
+        "sampleRef": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$"
+        },
+        "sampleHash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "observationTerminalRaw": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 2048
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "runRef",
+    "leaseId",
+    "profileDigest",
+    "method",
+    "scope",
+    "startedUtc",
+    "readyUtc",
+    "finishedUtc",
+    "sha256",
+    "bytes",
+    "packetCount",
+    "rawBase64",
+    "socketClosed",
+    "packetLoss",
+    "scriptSha256",
+    "readyRaw",
+    "receiptRaw",
+    "collectorEnvelopeSha256",
+    "observationSha256",
+    "observationRaw",
+    "binding",
+    "observationTerminalRaw"
+  ],
+  "additionalProperties": false
+}

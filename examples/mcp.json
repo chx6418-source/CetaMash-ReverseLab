@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "apk_ads": {
+      "command": "/opt/node/bin/node",
+      "args": [
+        "/opt/ReverseLab/bin/reverselab.mjs",
+        "mcp"
+      ],
+      "env": {
+        "REVERSELAB_SAMPLES": "/data/reverselab/samples",
+        "REVERSELAB_AAPT2": "/opt/android-sdk/build-tools/35.0.0/aapt2",
+        "REVERSELAB_JADX_JAR": "/opt/tools/jadx-headless-mcp-0.7.1-all.jar",
+        "JAVA_HOME": "/opt/jdk-17"
+      }
+    }
+  }
+}
