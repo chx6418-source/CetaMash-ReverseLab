@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { configFromEnv, doctor, InputError, samePath } from './config.js';
 import { parseClasses, parseManifest, prefixes } from './parse.js';
+import { signatureStatus } from './signature.js';
 
 const exec = promisify(execFile);
 const scanner = fileURLToPath(new URL('AdClassScan.java', import.meta.url));
@@ -80,14 +81,17 @@ export async function analyzeApk(input, config = configFromEnv(), run = exec) {
   const jadx = await runStage(checks.java === 'FOUND' && checks.jadx === 'FOUND', config.java,
     ['-Xms16m', '-Xmx512m', '-XX:ActiveProcessorCount=2', '-Dfile.encoding=UTF-8',
       '-cp', config.jadx, scanner, file, ...prefixes], 75000, 128 * 1024, parseClasses, run);
+  const signature = config.signing ? await signatureStatus(file, config.signing) : null;
   const after = await inspect(file);
   if (Object.keys(before).some(key => before[key] !== after[key])) {
     throw new InputError('分析期间 APK 已变化，结果已丢弃。');
   }
   const states = [aapt2.status, jadx.status];
-  const status = states.every(s => s === 'COMPLETE') ? 'COMPLETE' : states.every(s => s === 'FAILED') ? 'FAILED' : 'PARTIAL';
+  const status = states.every(s => s === 'FAILED') ? 'FAILED' :
+    states.every(s => s === 'COMPLETE') && signature?.status !== 'FAILED' ? 'COMPLETE' : 'PARTIAL';
   return {
     status, sample: { name, bytes: before.bytes, sha256: before.sha256 }, aapt2, jadx,
+    ...(signature ? { signature } : {}),
     interpretation: '静态匹配可能来自未启用的依赖。混淆或动态加载会影响覆盖，确认广告触发来源还需要运行观察。',
   };
 }

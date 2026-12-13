@@ -7,6 +7,21 @@ import path from 'node:path';
 import { analyzeApk, configFromEnv, doctor } from '../src/index.js';
 import { sampleName } from '../src/apk/analysis.js';
 import { parseClasses, parseManifest } from '../src/apk/parse.js';
+import { signatureStatus } from '../src/apk/signature.js';
+
+test('optional signing provider exposes public integrity facts only and cannot assert trust', async () => {
+  const signed = await signatureStatus('demo.apk', 'provider', () => file => {
+    assert.equal(file, 'demo.apk');
+    return { integrity: 'VALID', signerSha256: ['f'.repeat(64)], aligned: true, trust: 'TRUSTED',
+      evidence: { stdout: 'private', stderr: 'private' } };
+  });
+  assert.deepEqual(signed, { status: 'COMPLETE', integrity: 'VALID', trust: 'NOT_ASSESSED',
+    signerSha256: ['f'.repeat(64)], aligned: true });
+  assert.equal((await signatureStatus('demo.apk', 'provider', () => () =>
+    ({ integrity: 'VALID', signerSha256: [] }))).status, 'FAILED');
+  const unavailable = await signatureStatus('demo.apk', 'provider', () => { throw Error('private'); });
+  assert.deepEqual(unavailable, { status: 'FAILED', reason: 'VERIFIER_UNAVAILABLE' });
+});
 
 const header = Buffer.from([80, 75, 3, 4, 0]);
 const manifestText = [

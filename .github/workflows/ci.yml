@@ -28,6 +28,27 @@ jobs:
           package-manager-cache: false
       - run: node --test
 
+  rea:
+    name: Standalone REA on Windows
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Restore pinned runtime and analyze two separate applications
+        shell: pwsh
+        run: |
+          $runtime = Join-Path $env:RUNNER_TEMP 'rl-rea'
+          ./scripts/restore-rea.ps1 -Destination $runtime -NodePath (node -p "process.execPath")
+          $env:REVERSELAB_ENGINE = Join-Path $runtime 'engine'
+          $env:REVERSELAB_MANIFEST_SHA256 = (Get-Content -Raw "$runtime/engine.lock.json" | ConvertFrom-Json).manifestSha256
+          node scripts/smoke-rea.mjs (Join-Path $env:RUNNER_TEMP 'rl-smoke')
+
   android:
     name: Read-only APK smoke test
     runs-on: ubuntu-latest

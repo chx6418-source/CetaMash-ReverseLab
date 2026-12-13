@@ -1,0 +1,31 @@
+{
+  "run": {
+    "runId": "offline-example"
+  },
+  "sample": {
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "bytes": 32,
+    "format": "javascript"
+  },
+  "evidenceRefs": [
+    {
+      "ref": "demo/observations.json",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "bytes": 32,
+      "provenance": "SIMULATED",
+      "kind": "example"
+    }
+  ],
+  "events": [
+    {
+      "at": "2026-01-01T00:00:00Z",
+      "source": "demo",
+      "kind": "system",
+      "summary": "合成事件，仅用于检查离线报告。",
+      "provenance": "SIMULATED"
+    }
+  ],
+  "limitations": [
+    "示例摘要和事件均为合成数据。实际设备状态为 UNKNOWN。"
+  ]
+}

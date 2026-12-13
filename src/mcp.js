@@ -2,11 +2,12 @@
 import { analyzeApk } from './apk/analysis.js';
 import { InputError } from './apk/config.js';
 import metadata from '../package.json' with { type: 'json' };
+import { listTools, callTool } from './standalone/profiles.js';
 
 const tool = {
   name: 'analyze_apk_ads',
   title: 'APK 广告静态分析（只读）',
-  description: '检查本地 APK 的广告 SDK 包名前缀、清单组件和相关权限。只接受样本目录内的文件名，不安装 APK。',
+  description: '检查本地 APK 的广告 SDK 包名前缀、清单组件和相关权限。若配置验签插件，还会返回验签结果。只接受样本目录内的文件名，不安装 APK。',
   inputSchema: {
     type: 'object',
     properties: { apk: { type: 'string', minLength: 5, maxLength: 150, description: '样本目录中的 APK 文件名' } },
@@ -22,7 +23,7 @@ export function publicError(failure) {
   return { status: 'FAILED', reason: failure instanceof InputError ? failure.message : '本地分析失败，请检查样本和工具配置。' };
 }
 
-export async function respond(line, analyze = analyzeApk) {
+export async function respond(line, analyze = analyzeApk, profile = 'mcp') {
   let frame;
   try {
     frame = JSON.parse(line);
@@ -44,32 +45,28 @@ export async function respond(line, analyze = analyzeApk) {
       });
     }
     case 'ping': return result(id, {});
-    case 'tools/list': return result(id, { tools: [tool] });
+    case 'tools/list': return result(id, { tools: listTools(profile, tool) });
     case 'tools/call': {
-      if (params?.name !== tool.name) return error(id, -32602, 'Unknown tool');
-      let report;
+      if (!listTools(profile, tool).some(t => t.name === params?.name)) return error(id, -32602, 'Unknown tool');
       try {
-        report = await analyze(params.arguments);
-      } catch (failure) {
-        report = publicError(failure);
+        const args = Object.hasOwn(params, 'arguments') ? params.arguments : {};
+        return result(id, await callTool(profile, params.name, args, analyze, publicError));
+      } catch {
+        return result(id, { content: [{ type: 'text', text: '{"status":"FAILED","reason":"RECEIPT_ERROR"}' }], isError: true });
       }
-      return result(id, {
-        content: [{ type: 'text', text: JSON.stringify(report) }],
-        isError: report.status === 'FAILED',
-      });
     }
     default: return error(id, -32601, 'Method not found');
   }
 }
 
 // Bound incomplete frames too. Discard an oversized line up to the next newline.
-export async function serve(input = process.stdin, output = process.stdout) {
+export async function serve(input = process.stdin, output = process.stdout, profile = 'mcp') {
   const buffer = Buffer.alloc(64 * 1024);
   let length = 0;
   let overflow = false;
   const flush = async () => {
     const response = overflow ? error(null, -32600, 'Request too large') :
-      length ? await respond(buffer.toString('utf8', 0, length)) : null;
+      length ? await respond(buffer.toString('utf8', 0, length), analyzeApk, profile) : null;
     if (response) {
       await new Promise((resolve, reject) => output.write(JSON.stringify(response) + '\n',
         err => err ? reject(err) : resolve()));

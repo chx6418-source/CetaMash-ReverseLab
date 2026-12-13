@@ -73,8 +73,7 @@ export function createReverseLabAnalyzer({engine,maxWorkers=2,timeoutMs=120000,
             process:processRecord,status:'succeeded',cleanup:'confirmed'});
           writeJsonAtomic(receipt.indexPath,receipt);return receipt;
         }finally{
-          if(run.worker)await run.worker.close();
-          active.delete(run);
+          try{if(run.worker)await run.worker.close();}finally{active.delete(run);}
         }
       })();
       return run.done;

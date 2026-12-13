@@ -16,7 +16,8 @@
 
 ## 外部组件
 
-- [REA](https://github.com/morluto/rea) 6.8.0，morluto，MIT。CetaMesh 静态工作流依赖该引擎，本仓库只包含适配代码。
+- [REA](https://github.com/morluto/rea) 6.8.0，morluto，MIT。恢复脚本从 npm 下载锁定的发行包和必需依赖。引擎文件和所选 Node.js 运行时保留在本机工作目录之外，仓库包含适配器、恢复脚本和版本摘要清单。
+- 独立报告导出沿用原 ReverseLab 的证据清单、HTML 与 CSV 处理思路，改为固定文件集合和外部摘要校验。原兼容模块保留 GPL-3.0-only 标识。AgentOS 设备服务和通用签名插件使用本机可选安装，不在本仓库中分发。
 - [Android SDK Build Tools](https://developer.android.com/tools/aapt2) 提供 AAPT2。Android 测试还用到 D8 和平台 SDK。
 - [jadx-headless-mcp 0.7.1](https://github.com/1013503897/jadx-headless-mcp/releases/tag/v0.7.1) 提供 [JADX](https://github.com/skylot/jadx) Java API，APK 适配器通过独立的 JDK 进程读取类清单。
 - Node.js、JDK、平台 SDK、JAR、引擎和其他第三方二进制均由使用者独立准备，请保留各自随附的许可与声明。测试中出现的类名仅用于匹配验证。

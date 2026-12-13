@@ -16,6 +16,7 @@ export function configFromEnv(env = process.env) {
     aapt2: env.REVERSELAB_AAPT2,
     java: env.REVERSELAB_JAVA || java,
     jadx: env.REVERSELAB_JADX_JAR,
+    ...(env.REVERSELAB_SIGNING_PLUGIN ? { signing: env.REVERSELAB_SIGNING_PLUGIN } : {}),
   });
 }
 

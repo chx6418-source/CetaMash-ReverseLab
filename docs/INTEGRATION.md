@@ -34,6 +34,63 @@ DSH 应用版沿用 `apk_ads` 命名空间时，客户端可将工具显示为 `
 - `COMPLETE` 表示两个解析步骤都已完成。静态线索无法独立证明运行时弹窗来源，空匹配也不能排除动态加载。
 - `PARTIAL` 表示有可用证据，同时存在工具缺失、解析错误或列表截断。`FAILED` 表示没有可用结果。CLI 对应的退出码依次为 0、2、1。
 
+### 可选的 APK 验签
+
+将 `REVERSELAB_SIGNING_PLUGIN` 指向本机受信任的通用签名插件工作目录，需包含 `src/backends.mjs`、工具配置及本地工具。仅在 APK 分析进程配置这个变量。适配器调用 `inspect('apk', ...)`，返回完整性、签名证书 SHA-256 和对齐检查结果，不接触私钥。配置后建议把超时时间设为 150 秒。
+
+当 `signature.integrity` 为 `VALID` 时，签名完整性检查通过。证书信任仍为 `NOT_ASSESSED`。未签名或无法通过验签时显示 `INVALID`。配置了验签插件但工具不可用时，`signature.status` 为 `FAILED`，其余分析成功时总体为 `PARTIAL`。
+
+### 独立 REA 入口
+
+按 [独立运行说明](../README.md#独立运行-rea) 配置运行时。为 DSH 新增一个名为 `reverselab` 的 stdio 服务。第一个参数仍为本仓库 CLI 的绝对路径，第二个参数为 `mcp-rea`，超时建议 240 秒。只传入 `REVERSELAB_ENGINE`、`REVERSELAB_MANIFEST_SHA256` 和 `REVERSELAB_WORKSPACE`。可额外设置已有目录 `REVERSELAB_RECEIPTS` 保存每次调用的 JSON 回执。
+
+| 工具 | 请求 | 返回 |
+| --- | --- | --- |
+| `analyze_javascript_application` | `{"app":"demo"}` | 运行编号、解析统计、证据编号、文件摘要和相对索引 |
+| `verify_run` | `{"runId":"上一步的运行编号"}` | 一致性、证据数量和包摘要 |
+
+工具不能指定引擎路径、输出目录或任意 REA 操作。Worker 内部只调用静态分析与原始证据导出。若工具响应超出交付上限，但引擎成功导出了可核对的原始记录，则标为 `COMPLETED_DELIVERY_LIMIT`。运行历史中的 `INCOMPLETE` 表示缺少提交记录或文件，`INVALID` 表示复核未通过。不会根据存档 PID 控制进程。
+
+### 可选的 AgentOS Android 入口
+
+仅适用于管理员明确允许普通 ADB 的设备。服务别名建议为 `agentos_android`，第二个参数为 `mcp-android`，超时建议 250 秒。使用本机 AgentOS 插件的注册表和工具接口。每次调用都检查设备 ID、Android 后端、模拟器类型、AVD 名称、存储目录和注册路径。为避免跨设备操作，两个工具仅接受空对象 `{}`。
+
+| 配置 | 用途 |
+| --- | --- |
+| `REVERSELAB_AGENTOS_PLUGIN`、`AGENTOS_HOME` | 已安装的 AgentOS 插件目录和已有注册表目录 |
+| `REVERSELAB_ANDROID_ID`、`REVERSELAB_AVD_PATH` | 唯一获授权的设备 ID 与现有 `device.avd` 绝对路径 |
+| `REVERSELAB_ANDROID_ACCESS` | 仅普通设备可设为 `standard`。缺省或受管模式会返回 `MANAGED_CONTROL_REQUIRED` |
+| `ANDROID_SDK_ROOT`、`ANDROID_HOME`、`JAVA_HOME` | 同一套 SDK 和受信任 JDK 的安装目录 |
+| `REVERSELAB_RECEIPTS` | 必填，预先创建的本机回执目录 |
+| `REVERSELAB_RETURN_IMAGE` | 默认仅返回文件名和摘要。设置为 `1` 会把实际 PNG 发送给 MCP 客户端，请先核对图片分享范围 |
+
+1. 调用 `start`。已有本机 ADB 服务时复用它，未监听时使用指定 SDK 的默认本机服务。等待 AgentOS 核实设备身份和开机状态。只有本次返回 `READY` 且 `adbReady` 为真才进入下一步。
+2. 调用 `screenshot`。AgentOS 交付的 PNG 上限为 300 KiB。服务检查格式、尺寸、块校验和及文件长度，保存到本地并返回 SHA-256。
+
+专用隔离设备由对应的 AgentOS 受管服务管理。当前普通设备适配器无法代替专用服务。在受管环境下请保留隔离和原始 AVD。启动进程、历史就绪标记、模拟回执都不足以确认设备验收通过。
+
+### DSH 桌面配置示例
+
+已有 YAML 补丁的客户端可以参照以下结构增加独立 REA 服务。替换程序、仓库、工作区、运行时路径和外部锁摘要。不要覆盖其他服务。其他客户端使用同一组参数与环境变量。
+
+```yaml
+- insert:
+    - id: mcp-reverselab-static
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: reverselab
+        transport: stdio
+        command: 'C:/tools/node/node.exe'
+        args:
+          - 'C:/lab/ReverseLab/bin/reverselab.mjs'
+          - 'mcp-rea'
+        toolCallTimeoutMs: 240000
+        env:
+          REVERSELAB_ENGINE: 'C:/lab/rea-6.8.0/engine'
+          REVERSELAB_MANIFEST_SHA256: '<trusted-manifest-sha256>'
+          REVERSELAB_WORKSPACE: 'C:/lab/workspace'
+```
+
 ## CetaMesh 静态分析插件
 
 [Manifest v1 模板](../extensions/cetamesh-reverselab/extension.json) 沿用 `org.cetamesh.reverselab`。此入口需要已支持 `analysis.static` 的 CetaMesh 宿主，以及由宿主独立校验的 REA 6.8.0 资源。宿主模板和 APK 工具使用独立的权限与调用路径。
@@ -70,4 +127,11 @@ node bin/reverselab.mjs prepare ws-example ../workspace ../local/reverselab-pack
 | `buildThreatProfile` / `validateThreatProfile` | 整理样本元数据、证据引用、时间线与已知缺口，检查结构 |
 | `compareAlternatives` | 对照已有的文件哈希与 Android 通知管理功能说明 |
 
-仓库未提供设备控制、安装 APK、在线抓包或自动修复入口。单独导入事件或通过结构校验不能认证记录的来源。
+命令行 `offline <操作> <输入.json>` 处理本地 JSON 文件，最大 8 MiB。事件归一化与去重使用 `events`，弹窗归因使用 `popup`，功能对照使用 `alternatives`，网络回执验证使用 `network`，关联使用 `correlate`。输入字段见 [操作分派](../src/standalone/offline.js)。`profile` 可额外指定一个新的输出目录，生成 JSON、HTML、CSV、时间线和清单。
+
+```sh
+node bin/reverselab.mjs offline profile examples/profile.json new-report
+node bin/reverselab.mjs verify-export new-report
+```
+
+校验清单时可以追加独立保管的清单 SHA-256。缺少独立摘要时，只能确认文件内部一致性。保留来源、未知项及采集缺口，避免把合成事件当作真实设备证据。设备适配器不提供安装、任意命令、在线抓包或自动修复。
