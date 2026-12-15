@@ -17,6 +17,11 @@ cordis*.yml
 /workspace/
 /local/
 /results/
+.rea-catalog/
+run-state.json
+run-start.json
+analysis-result.json
+export-result.json
 /samples/
 /Samples/
 /inputs/

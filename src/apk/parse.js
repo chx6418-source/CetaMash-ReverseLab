@@ -11,6 +11,7 @@ const sdkPrefixes = new Map([
   ['com.qq.e.ads.', '腾讯优量汇'],
 ]);
 export const prefixes = Object.freeze([...sdkPrefixes.keys()]);
+export const ruleVersion = '1.0.0';
 const relatedPermissions = new Set([
   'android.permission.INTERNET',
   'android.permission.ACCESS_NETWORK_STATE',
@@ -23,27 +24,52 @@ const relatedPermissions = new Set([
 export function parseManifest(stdout) {
   const permissions = new Set();
   const adComponents = [];
+  const adMetadata = [];
+  const componentCounts = { activity: 0, 'activity-alias': 0, service: 0, receiver: 0, provider: 0 };
   let packageName = null;
-  let componentCount = 0;
+  let adComponentCount = 0, adMetadataCount = 0;
   let element = '';
   for (const line of stdout.split(/\r?\n/)) {
     const tag = line.match(/^\s*E: ([\w-]+)/);
-    if (tag) element = tag[1];
+    if (tag) {
+      element = tag[1];
+      if (Object.hasOwn(componentCounts, element)) componentCounts[element]++;
+    }
     const attribute = line.match(/^\s*A: (?:https?:\/\/schemas\.android\.com\/apk\/res\/)?([\w.:-]+)(?:\(0x[\da-f]+\))?="([\w.$-]{1,220})"/i);
     if (!attribute) continue;
     const [, key, value] = attribute;
     if (element === 'manifest' && key === 'package') packageName = value;
     if (key !== 'android:name') continue;
     if (element === 'uses-permission' || element === 'uses-permission-sdk-23') permissions.add(value);
-    if (!['activity', 'activity-alias', 'provider', 'receiver', 'service', 'meta-data'].includes(element)) continue;
-    const prefix = prefixes.find(item => value.startsWith(item));
+    if (!Object.hasOwn(componentCounts, element) && element !== 'meta-data') continue;
+    const name = value.startsWith('.') && packageName && element !== 'meta-data' ? packageName + value : value;
+    const prefix = prefixes.find(item => name.startsWith(item));
     if (prefix) {
-      componentCount++;
-      if (adComponents.length < 24) adComponents.push({ type: element, name: value, family: sdkPrefixes.get(prefix) });
+      const rows = element === 'meta-data' ? adMetadata : adComponents;
+      if (element === 'meta-data') adMetadataCount++;
+      else adComponentCount++;
+      if (rows.length < 24) rows.push({ type: element, name, family: sdkPrefixes.get(prefix) });
     }
   }
   if (!packageName) throw new Error('AAPT2 未返回可识别的 APK 包名。');
-  return { packageName, relatedPermissions: [...permissions].filter(item => relatedPermissions.has(item)), adComponents, componentCount, truncated: componentCount > adComponents.length };
+  return { packageName, relatedPermissions: [...permissions].filter(item => relatedPermissions.has(item)),
+    componentCount: Object.values(componentCounts).reduce((total, n) => total + n, 0), componentCounts,
+    adComponentCount, adComponents, adMetadataCount, adMetadata,
+    truncated: adComponentCount > adComponents.length || adMetadataCount > adMetadata.length };
+}
+
+export function staticFindings(manifest, dex) {
+  const observations = new Map();
+  for (const [source, rows] of [['DEX_PREFIX', dex.matches], ['MANIFEST_COMPONENT', manifest.adComponents],
+    ['MANIFEST_METADATA', manifest.adMetadata]]) {
+    for (const { family } of rows ?? []) {
+      if (!observations.has(family)) observations.set(family, new Set());
+      observations.get(family).add(source);
+    }
+  }
+  return Array.from(observations, ([family, sources]) => ({
+    family, sources: [...sources], confidence: sources.has('DEX_PREFIX') && sources.size > 1 ? 'MEDIUM' : 'LOW',
+  }));
 }
 
 export function parseClasses(stdout) {

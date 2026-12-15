@@ -82,6 +82,13 @@ test('offline reports escape markup and formula cells, and preserve unknowns', t
   assert.match(page, /UNKNOWN/);
   const iocs = [{ type: 'domain', value: ' =1+1', sourceRefs: [] }];
   assert.match(renderIocsCsv({ network: { iocs } }), /' =1\+1/);
+  const file = path.join(outDir, 'report.json');
+  fs.writeFileSync(file, JSON.stringify({ ...profile, generatedAt: '2026-01-01T01:00:00.000Z' }));
+  const manifestFile = path.join(outDir, 'evidence-manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestFile));
+  Object.assign(manifest.files[0], { bytes: fs.statSync(file).size, sha256: sha(fs.readFileSync(file)) });
+  fs.writeFileSync(manifestFile, JSON.stringify(manifest));
+  assert.throws(() => verifyExportBundle(outDir), { code: 'THREAT_DIGEST_MISMATCH' });
   assert.throws(() => offline('unknown', {}), { code: 'OFFLINE_INPUT' });
   const event = { kind: 'android', at: '2026-01-01T00:00:00Z', package: 'app.demo', change: 'added', permissions: [] };
   assert.equal(offline('events', { events: [event, event] }).duplicates, 1);
@@ -132,6 +139,98 @@ test('worker handles split frames, enforces the two-operation boundary and exits
   assert.equal(fs.readFileSync(worker.rawProtocolPath, 'utf8').trim().split('\n').length, 2);
 });
 
+test('history pages more than 1000 runs by time and never calls a summary verified', t => {
+  const root = tmp(t);
+  const results = path.join(root, 'results');
+  const { id } = runFixture(root);
+  const start = path.join(results, id, 'run-start.json');
+  fs.writeFileSync(start, JSON.stringify({ ...JSON.parse(fs.readFileSync(start)), startedAt: '2040-01-02T00:00:00.000Z' }));
+  for (let i = 0; i < 1000; i++) fs.mkdirSync(path.join(results, randomUUID()));
+  const next = randomUUID();
+  fs.mkdirSync(path.join(results, next));
+  fs.writeFileSync(path.join(results, next, 'run-state.json'), JSON.stringify({
+    taskId: next, operationId: next, runId: randomUUID(), status: 'timed_out', cleanup: 'unconfirmed',
+    startedAt: '2040-01-01T00:00:00.000Z', endedAt: '2040-01-01T00:00:05.000Z',
+    phase: 'verify', reason: 'REVERSELAB_TIMEOUT',
+  }));
+  const first = history(root, { limit: 1, verify: false });
+  assert.equal(first.length, 1);
+  assert.equal(first[0].runId, id);
+  assert.equal(first[0].status, 'COMPLETED');
+  assert.equal(first[0].verification, 'NOT_CHECKED');
+  const [second] = history(root, { limit: 1, offset: 1 });
+  assert.equal(second.runId, next);
+  assert.equal(second.status, 'TIMED_OUT');
+  assert.equal(second.cleanup, 'unconfirmed');
+  assert.equal(second.phase, 'verify');
+  assert.equal(history(root, { limit: 1, verify: true })[0].status, 'CONSISTENT');
+  for (const opts of [{ limit: 0 }, { offset: -1 }, { limit: 501 }, { verify: 'false' }]) {
+    assert.throws(() => history(root, opts), { code: 'HISTORY_PAGE' });
+  }
+});
+
+test('new evidence binds the app, timestamps and source inventory across the run and export', t => {
+  const root = tmp(t);
+  const { id, index, write } = runFixture(root);
+  const dir = path.join(root, 'results', id);
+  const read = name => JSON.parse(fs.readFileSync(path.join(dir, name)));
+  const source = { app: 'demo', sourceDigest: sha('source'), startedAt: '2026-01-01T00:00:00.000Z' };
+  const binding = { ...source, endedAt: '2026-01-01T00:00:01.000Z' };
+  write('run-start.json', { ...read('run-start.json'), ...source });
+  write('run-state.json', { ...read('run-state.json'), ...binding, protocolSha256: sha('{}\n') });
+  fs.writeFileSync(path.join(dir, 'mcp-stdout.jsonl'), '{}\n');
+  const bound = { ...index, schemaVersion: 2, ...binding, protocol: { mode: 'full', sha256: sha('{}\n') } };
+  write('index.json', bound);
+  assert.equal(verifyRun(id, root).sourceDigest, source.sourceDigest);
+  const out = path.join(root, 'saved');
+  exportRun(id, root, out);
+  const report = JSON.parse(fs.readFileSync(path.join(out, 'report.json')));
+  for (const [key, value] of Object.entries(binding)) assert.equal(report[key], value);
+  fs.appendFileSync(path.join(dir, 'mcp-stdout.jsonl'), ' ');
+  assert.throws(() => verifyRun(id, root), { code: 'EVIDENCE_MISMATCH' });
+  fs.writeFileSync(path.join(dir, 'mcp-stdout.jsonl'), '{}\n');
+  for (const edit of [{ sourceDigest: sha('forged') }, { app: 'other' }, { endedAt: source.startedAt }, { schemaVersion: 1 }]) {
+    write('index.json', { ...bound, ...edit });
+    assert.throws(() => verifyRun(id, root), { code: 'EVIDENCE_MISMATCH' });
+  }
+});
+
+test('two workers share only the catalog and can replay the byte-exact transcript', async t => {
+  const root = tmp(t);
+  const entry = path.join(root, 'catalog.mjs');
+  const list = JSON.stringify({ jsonrpc: '2.0', id: 2, result: { tools: [{ name: 'demo', description: '中'.repeat(50000) }] } }) + '\r\n';
+  const init = JSON.stringify({ jsonrpc: '2.0', id: 1, result: { serverInfo: { version: '6.8.0' } } }) + '\n';
+  fs.writeFileSync(entry, [
+    "import readline from 'node:readline';",
+    "for await (const line of readline.createInterface({input:process.stdin})) {",
+    " const {id}=JSON.parse(line); if(!id)continue;",
+    " process.stdout.write(id===1?" + JSON.stringify(init) + ":" + JSON.stringify(list) + ");",
+    "}",
+  ].join('\n'));
+  const runs = [];
+  for (const mode of ['shared', 'shared', 'full']) {
+    const runRoot = path.join(root, randomUUID());
+    fs.mkdirSync(runRoot);
+    const worker = createReaWorker({ assets: { nodePath: process.execPath, entryPath: entry, version: '6.8.0' },
+      runRoot, signal: AbortSignal.timeout(10000), onProcessStart() {} });
+    try { await worker.initialize(); await worker.listTools(); }
+    finally { await worker.close(); }
+    const protocol = worker.archive(mode);
+    assert.equal(protocol.sha256, sha(init + list));
+    assert.equal(protocol.mode, mode);
+    assert.equal(fs.statSync(worker.rawProtocolPath).size < 2000, mode === 'shared');
+    runs.push({ runRoot, protocol });
+  }
+  const { readProtocol } = await import('../src/standalone/transcript.js');
+  for (const { runRoot, protocol } of runs) assert.equal(readProtocol(runRoot, protocol).toString(), init + list);
+  const store = path.join(root, '.rea-catalog');
+  const names = fs.readdirSync(store);
+  assert.equal(names.length, 1);
+  fs.writeFileSync(path.join(store, names[0]), 'tamper');
+  assert.throws(() => readProtocol(runs[0].runRoot, runs[0].protocol), { code: 'EVIDENCE_MISMATCH' });
+  assert.equal(readProtocol(runs[2].runRoot, runs[2].protocol).toString(), init + list);
+});
+
 test('separate stdio profiles do not accept cross-profile calls', () => {
   const cli = fileURLToPath(new URL('../bin/reverselab.mjs', import.meta.url));
   for (const [profile, names] of [['mcp-rea', ['analyze_javascript_application','verify_run']],
@@ -149,4 +248,16 @@ test('separate stdio profiles do not accept cross-profile calls', () => {
     assert.equal(denied.error.code, -32602);
     assert.equal(failed.result.isError, true);
   }
+});
+
+test('an edited evidence list cannot reuse one identifier for two records', t => {
+  const root = tmp(t);
+  const { id, index, write } = runFixture(root);
+  const evidence = { records: [
+    { operation: 'analyze_javascript_application', evidence_id: 'ev_one' },
+    { operation: 'other', evidence_id: 'ev_one' },
+  ] };
+  write('evidence-bundle.json', evidence);
+  write('index.json', { ...index, bundleSha256: sha(JSON.stringify(evidence)), evidenceIds: ['ev_one', 'ev_one'] });
+  assert.throws(() => verifyRun(id, root), { code: 'EVIDENCE_MISMATCH' });
 });

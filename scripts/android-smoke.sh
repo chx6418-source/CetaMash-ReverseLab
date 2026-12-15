@@ -15,7 +15,9 @@ export REVERSELAB_SAMPLES="$work/samples"
 cat > AndroidManifest.xml <<'XML'
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.example.reverselab">
   <uses-permission android:name="android.permission.INTERNET" />
-  <application android:hasCode="false" />
+  <application android:hasCode="false">
+    <activity android:name=".MainActivity" />
+  </application>
 </manifest>
 XML
 "$REVERSELAB_AAPT2" link -I "$platform" --manifest AndroidManifest.xml -o samples/empty.apk

@@ -11,6 +11,17 @@ export const digestBytes=bytes=>crypto.createHash('sha256').update(bytes).digest
 export const isDigest=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
 export const catalogError=(code,message)=>reverseLabError(code,message);
 
+export function hasUniqueEvidenceIds(records) {
+  if (!Array.isArray(records) || !records.length) return false;
+  const seen = new Set();
+  for (const record of records) {
+    const id = record?.evidence_id;
+    if (typeof id !== 'string' || !id.trim() || seen.has(id)) return false;
+    seen.add(id);
+  }
+  return true;
+}
+
 /** Canonical JSON for identities only. Never transforms an engine input. */
 export function canonicalJson(value){
   if(value===null||typeof value!=='object')return JSON.stringify(value);

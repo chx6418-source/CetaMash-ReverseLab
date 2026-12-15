@@ -8,9 +8,25 @@ import { attributePopup } from '../reverselab/adware/attribution.js';
 import { compareAlternatives } from '../reverselab/freefeature/alternatives.js';
 import { validateNetworkObservation } from '../reverselab/observations/agentos-network-observation.js';
 import { correlateNetworkEvents } from '../reverselab/observations/correlate.js';
+import { millisecondBounds } from '../reverselab/observations/network-time.js';
 
 function requireInput(condition) {
   if (!condition) throw Object.assign(new Error('Invalid offline input.'), { code: 'OFFLINE_INPUT' });
+}
+
+// Only called on validated receipts. Preserve the observed packet direction, not a guessed client direction.
+// A socket snapshot cannot supply event lifetimes, NAT evidence, a calibrated clock or loss counters.
+export function correlationInput({ capture, packetRows }) {
+  const scope = { runRef: capture.runId, leaseRef: capture.observationScopeId };
+  const captureRef = 'sha256:' + capture.sha256;
+  const flows = packetRows.map(({ packetNumber, observedNs, tuple }) => {
+    const { floorMs, ceilMs } = millisecondBounds(BigInt(observedNs));
+    const id = 'packet-' + packetNumber;
+    return { ...scope, ...tuple, id, captureRef, sourceRef: captureRef + '#' + id,
+      startNs: observedNs, endNs: observedNs, startMs: floorMs, endMs: ceilMs,
+      provenance: 'unknown', natObserved: null };
+  });
+  return { scope, flows, events: [], clock: null, coverage: null };
 }
 
 export function offline(operation, input) {
@@ -34,10 +50,14 @@ export function offline(operation, input) {
       });
     }
     case 'alternatives': return compareAlternatives(input);
-    case 'network': return validateNetworkObservation(input.observation, input.expected);
+    case 'network': {
+      requireInput(input.expected?.binding && input.observation);
+      const validated = validateNetworkObservation(input.observation, input.expected);
+      return { ...validated, correlation: correlationInput(validated) };
+    }
     case 'correlate': {
       requireInput(Array.isArray(input.flows) && Array.isArray(input.events) &&
-        input.flows.length <= 1000 && input.events.length <= 10000);
+        input.flows.length <= 1024 && input.events.length <= 4096);
       return correlateNetworkEvents(input);
     }
     case 'profile': return buildThreatProfile(input);

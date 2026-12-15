@@ -5,8 +5,8 @@ import { lstat, open, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { configFromEnv, doctor, InputError, samePath } from './config.js';
-import { parseClasses, parseManifest, prefixes } from './parse.js';
+import { configFromEnv, checkTools, InputError, samePath } from './config.js';
+import { parseClasses, parseManifest, prefixes, ruleVersion, staticFindings } from './parse.js';
 import { signatureStatus } from './signature.js';
 
 const exec = promisify(execFile);
@@ -72,7 +72,7 @@ async function runStage(ready, command, args, timeout, maxBuffer, parse, run) {
 // Config and the test runner are process-level dependencies. MCP input can supply only a filename.
 export async function analyzeApk(input, config = configFromEnv(), run = exec) {
   const name = sampleName(input);
-  const { checks } = await doctor(config);
+  const checks = await checkTools(config);
   if (checks.samples !== 'FOUND') throw new InputError('请先配置可读取的 REVERSELAB_SAMPLES 绝对目录。');
   const file = path.resolve(config.samples, name);
   const before = await inspect(file);
@@ -92,6 +92,7 @@ export async function analyzeApk(input, config = configFromEnv(), run = exec) {
   return {
     status, sample: { name, bytes: before.bytes, sha256: before.sha256 }, aapt2, jadx,
     ...(signature ? { signature } : {}),
-    interpretation: '静态匹配可能来自未启用的依赖。混淆或动态加载会影响覆盖，确认广告触发来源还需要运行观察。',
+    ruleVersion, findings: staticFindings(aapt2, jadx), behavior: 'NOT_ASSESSED',
+    interpretation: '置信度只描述 SDK 命名线索。单一前缀可能来自空类或未启用的依赖。混淆或动态加载会影响覆盖，广告行为未经验证。',
   };
 }

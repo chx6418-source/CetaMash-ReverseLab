@@ -30,6 +30,10 @@ export async function respond(line, analyze = analyzeApk, profile = 'mcp') {
   } catch {
     return error(null, -32700, 'Invalid JSON');
   }
+  return dispatch(frame, analyze, profile);
+}
+
+async function dispatch(frame, analyze, profile, signal) {
   if (!frame || frame.jsonrpc !== '2.0' || typeof frame.method !== 'string') {
     return error(null, -32600, 'Invalid request');
   }
@@ -50,7 +54,7 @@ export async function respond(line, analyze = analyzeApk, profile = 'mcp') {
       if (!listTools(profile, tool).some(t => t.name === params?.name)) return error(id, -32602, 'Unknown tool');
       try {
         const args = Object.hasOwn(params, 'arguments') ? params.arguments : {};
-        return result(id, await callTool(profile, params.name, args, analyze, publicError));
+        return result(id, await callTool(profile, params.name, args, analyze, publicError, signal));
       } catch {
         return result(id, { content: [{ type: 'text', text: '{"status":"FAILED","reason":"RECEIPT_ERROR"}' }], isError: true });
       }
@@ -60,32 +64,68 @@ export async function respond(line, analyze = analyzeApk, profile = 'mcp') {
 }
 
 // Bound incomplete frames too. Discard an oversized line up to the next newline.
-export async function serve(input = process.stdin, output = process.stdout, profile = 'mcp') {
+export async function serve(input = process.stdin, output = process.stdout, profile = 'mcp', { signal } = {}) {
   const buffer = Buffer.alloc(64 * 1024);
   let length = 0;
   let overflow = false;
+  let active, outputError;
+  const write = async response => {
+    if (!response) return;
+    await new Promise((resolve, reject) => output.write(JSON.stringify(response) + '\n',
+      err => err ? reject(err) : resolve()));
+  };
   const flush = async () => {
-    const response = overflow ? error(null, -32600, 'Request too large') :
-      length ? await respond(buffer.toString('utf8', 0, length), analyzeApk, profile) : null;
-    if (response) {
-      await new Promise((resolve, reject) => output.write(JSON.stringify(response) + '\n',
-        err => err ? reject(err) : resolve()));
-    }
+    if (outputError) throw outputError;
+    const oversized = overflow;
+    const line = buffer.toString('utf8', 0, length);
     length = 0;
     overflow = false;
-  };
-  for await (const chunk of input) {
-    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    let start = 0;
-    while (start < bytes.length) {
-      const newline = bytes.indexOf(10, start);
-      const end = newline === -1 ? bytes.length : newline;
-      if (length + end - start > buffer.length) overflow = true;
-      if (!overflow) length += bytes.copy(buffer, length, start, end);
-      if (newline === -1) break;
-      await flush();
-      start = newline + 1;
+    if (oversized) return write(error(null, -32600, 'Request too large'));
+    if (!line) return;
+    let frame;
+    try { frame = JSON.parse(line); }
+    catch { return write(error(null, -32700, 'Invalid JSON')); }
+    // Read cancellation and ping while one REA operation is active. Do not queue arbitrary work.
+    if (profile === 'mcp-rea' && frame?.jsonrpc === '2.0') {
+      if (!Object.hasOwn(frame, 'id') && frame.method === 'notifications/cancelled') {
+        if (active && frame.params?.requestId === active.id) active.controller.abort();
+        return;
+      }
+      if (frame.method === 'tools/call' && frame.params?.name === 'analyze_javascript_application' &&
+          (typeof frame.id === 'string' || Number.isSafeInteger(frame.id))) {
+        if (active) return write(error(frame.id, -32000, 'REA worker busy'));
+        const controller = new AbortController();
+        const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+        active = { id: frame.id, controller };
+        active.done = dispatch(frame, analyzeApk, profile, combined)
+          .then(reply => { if (!controller.signal.aborted) return write(reply); })
+          .catch(error => { outputError = error; })
+          .finally(() => { active = null; });
+        return;
+      }
     }
+    return write(await dispatch(frame, analyzeApk, profile));
+  };
+  try {
+    for await (const chunk of input) {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      let start = 0;
+      while (start < bytes.length) {
+        const newline = bytes.indexOf(10, start);
+        const end = newline === -1 ? bytes.length : newline;
+        if (length + end - start > buffer.length) overflow = true;
+        if (!overflow) length += bytes.copy(buffer, length, start, end);
+        if (newline === -1) break;
+        await flush();
+        start = newline + 1;
+      }
+    }
+    if (length || overflow) await flush();
+  } catch (error) {
+    active?.controller.abort();
+    throw error;
+  } finally {
+    await active?.done;
   }
-  if (length || overflow) await flush();
+  if (outputError) throw outputError;
 }

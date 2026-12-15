@@ -106,3 +106,103 @@ test('the host adapter only commits an index after evidence export and worker ex
   await assert.rejects(analyzer.analyze(request), { code: 'REVERSELAB_OUTPUT_EXISTS' });
   assert.equal(analyzer.health().active, 0);
 });
+
+function analysisFixture(t, worker, options = {}) {
+  const root = dir(t);
+  const target = path.join(root, 'app');
+  const artifactRoot = path.join(root, 'result');
+  fs.mkdirSync(target);
+  const engine = fakeAssets(path.join(root, 'engine'));
+  const analyzer = createReverseLabAnalyzer({
+    engine, probeProcessIdentity: () => ({ identity: null }),
+    readJsonFile: readJson, writeJsonAtomic: writeJson,
+    createReaWorker({ onProcessStart, signal }) {
+      onProcessStart({ pid: 71 });
+      return { pid: 71, async close() {}, ...worker(signal) };
+    },
+    ...options,
+  });
+  t.after(() => analyzer.close());
+  const request = { target, artifactRoot, validateOutput() {} };
+  const state = () => readJson(path.join(artifactRoot, 'run-state.json'));
+  return { analyzer, request, state, engine };
+}
+
+test('a secondary close failure cannot hide the stage, primary error or uncertain cleanup', async t => {
+  const first = Object.assign(new Error('private path'), { code: 'REA_RPC_ERROR' });
+  let closed = 0;
+  const { analyzer, request, state } = analysisFixture(t, () => ({
+    async initialize() { throw first; },
+    async close() { closed++; throw new Error('other private information'); },
+  }));
+  await assert.rejects(analyzer.analyze(request), e => e === first);
+  const row = state();
+  assert.equal(row.status, 'failed');
+  assert.equal(row.phase, 'initialize');
+  assert.equal(row.reason, 'REA_RPC_ERROR');
+  assert.equal(row.cleanup, 'unconfirmed');
+  assert.ok(Date.parse(row.endedAt) >= Date.parse(row.startedAt));
+  assert.doesNotMatch(JSON.stringify(row), /private/);
+  assert.equal(closed, 1);
+  assert.equal(fs.existsSync(path.join(request.artifactRoot, 'index.json')), false);
+  assert.equal(analyzer.health().active, 0);
+});
+
+for (const timeout of [false, true]) {
+  test(timeout ? 'worker timeout is recorded separately' : 'host stop records cancellation after cleanup', async t => {
+    const started = Promise.withResolvers();
+    const { analyzer, request, state } = analysisFixture(t, signal => ({
+      async initialize() {
+        started.resolve();
+        await new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('killed')), { once: true }));
+      },
+    }), { timeoutMs: timeout ? 300 : 5000 });
+    const keep = setTimeout(() => started.reject(new Error('worker not started')), 5000);
+    t.after(() => clearTimeout(keep));
+    const failed = assert.rejects(analyzer.analyze(request), { code: timeout ? 'REVERSELAB_TIMEOUT' : 'REVERSELAB_CANCELLED' });
+    await started.promise;
+    if (!timeout) await analyzer.stop();
+    await failed;
+    assert.equal(state().status, timeout ? 'timed_out' : 'cancelled');
+    assert.equal(state().cleanup, 'confirmed');
+  });
+}
+
+test('lazy host checks the lock once per analysis and detects changes on the next run', async t => {
+  let checks = 0;
+  const { analyzer, request, engine } = analysisFixture(t, () => ({
+    async initialize() { throw Object.assign(new Error('stop here'), { code: 'REA_RPC_ERROR' }); },
+  }), { verifyOnCreate: false });
+  const pin = engine.manifestSha256;
+  Object.defineProperty(engine, 'manifestSha256', { get() { checks++; return pin; } });
+  assert.equal(analyzer.health().verification, 'pending');
+  await assert.rejects(analyzer.analyze(request), { code: 'REA_RPC_ERROR' });
+  assert.equal(checks, 1);
+  fs.writeFileSync(path.join(engine.root, 'entry.js'), 'changed');
+  const artifactRoot = request.artifactRoot + '-next';
+  await assert.rejects(analyzer.analyze({ ...request, artifactRoot }), { code: 'REVERSELAB_ENGINE_IDENTITY' });
+  assert.equal(checks, 2);
+  const row = readJson(path.join(artifactRoot, 'run-state.json'));
+  assert.equal(row.phase, 'verify');
+  assert.equal(row.cleanup, 'not_started');
+});
+
+test('blank or duplicate evidence ids never commit a successful index', async t => {
+  for (const ids of [[''], ['one', 'one']]) {
+    const { analyzer, request, state } = analysisFixture(t, () => ({
+      async initialize() {},
+      async listTools() { return { tools: [{ name: 'analyze_javascript_application' }] }; },
+      async callTool(name, input) {
+        if (name === 'export_evidence_bundle') {
+          writeJson(input.path, { records: ids.map(evidence_id => ({ operation: 'analyze_javascript_application', evidence_id })) });
+        }
+        return { isError: false };
+      },
+    }));
+    await assert.rejects(analyzer.analyze(request), { code: 'REVERSELAB_ANALYSIS_FAILED' });
+    assert.equal(state().status, 'failed');
+    assert.equal(state().phase, 'evidence');
+    assert.equal(state().cleanup, 'confirmed');
+    assert.equal(fs.existsSync(path.join(request.artifactRoot, 'index.json')), false);
+  }
+});

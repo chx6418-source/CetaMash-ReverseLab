@@ -2,7 +2,7 @@ name: ReverseLab CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'codex/reverselab-reliability-20261215']
   pull_request:
   workflow_dispatch:
 

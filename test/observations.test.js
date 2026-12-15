@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   attributePopup, buildThreatProfile, compareAlternatives, correlateNetworkEvents, normalizeWatchEvent,
-  validateNetworkObservation, validateThreatProfile, watchEventId,
+  validateNetworkObservation, validateThreatProfile, watchEventId, offline,
 } from '../src/index.js';
 import { parseUtcNanoseconds, millisecondBounds } from '../src/reverselab/observations/network-time.js';
 
@@ -52,6 +52,9 @@ test('profiles keep missing facts explicit and reject references outside the wor
   const input = { run: { runId: 'synthetic' }, sample: { sha256: 'a'.repeat(64), bytes: 4, format: 'apk' },
     evidenceRefs: [{ ref: 'results/manifest.json', kind: 'manifest', sha256: 'b'.repeat(64), bytes: 2 }] };
   const profile = validateThreatProfile(buildThreatProfile(input));
+  assert.throws(() => validateThreatProfile({ ...profile, selfDigest: undefined }), { code: 'THREAT_DIGEST_MISMATCH' });
+  assert.throws(() => validateThreatProfile({ ...profile, sample: { ...profile.sample, bytes: 99 } }),
+    { code: 'THREAT_DIGEST_MISMATCH' });
   assert.equal(profile.network.c2.status, 'NOT_ASSESSED');
   assert.equal(profile.evidenceRefs[0].provenance, 'UNKNOWN');
   assert.equal(profile.observability.processAttribution, 'UNKNOWN_PROCESS');
@@ -59,4 +62,22 @@ test('profiles keep missing facts explicit and reject references outside the wor
   for (const ref of ['../test', 'output\\..\\test', '/tmp/other']) {
     assert.throws(() => buildThreatProfile({ ...input, evidenceRefs: [{ ...input.evidenceRefs[0], ref }] }));
   }
+});
+
+test('offline correlation preserves packet direction and exact times without assuming ownership or loss coverage', async () => {
+  const { correlationInput } = await import('../src/standalone/offline.js');
+  const capture = { runId: 'demo', observationScopeId: 'lease', sha256: 'a'.repeat(64) };
+  const tuple = { protocol: 'tcp', sourceAddress: '127.0.0.1', sourcePort: 9030,
+    destinationAddress: '127.0.0.1', destinationPort: 12000 };
+  const seed = correlationInput({ capture, packetRows: [
+    { packetNumber: 1, observedNs: '1000001', tuple },
+    { packetNumber: 2, observedNs: '2000000', tuple: { ...tuple, sourcePort: 12000, destinationPort: 9030 } },
+  ] });
+  assert.deepEqual(seed.scope, { runRef: 'demo', leaseRef: 'lease' });
+  assert.deepEqual(seed.flows.map(f => [f.sourcePort, f.destinationPort, f.startMs, f.endMs]),
+    [[9030, 12000, 1, 2], [12000, 9030, 2, 2]]);
+  assert.equal(seed.flows[0].startNs, '1000001');
+  assert.equal(seed.flows[0].natObserved, null);
+  assert.ok(offline('correlate', seed).every(row => row.status === 'UNKNOWN_PROCESS'));
+  assert.throws(() => offline('correlate', { ...seed, events: Array(4097).fill({}) }), { code: 'OFFLINE_INPUT' });
 });

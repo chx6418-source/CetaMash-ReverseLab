@@ -22,12 +22,43 @@ function absolute(value) {
 
 export function checkGuest(guest, id, avd) {
   if (guest?.managedOwner) denied('MANAGED_CONTROL_REQUIRED');
+  return checkBinding(guest, id, avd);
+}
+
+function checkBinding(guest, id, avd) {
   if (guest?.id !== id || guest.backend !== 'android' || guest.kind !== 'emulator' ||
       guest.avdName !== 'agentos-' + id || !approved(guest.avdPath, avd) ||
       !approved(guest.avdHome, path.join(path.dirname(avd), 'avd')) ||
       !approved(guest.storageDir, path.dirname(path.dirname(avd))) ||
       path.basename(avd) !== 'device.avd' || path.basename(path.dirname(avd)) !== 'android') denied('GUEST_MISMATCH');
   return guest;
+}
+
+function pidStatus(pid) {
+  if (!Number.isSafeInteger(pid) || pid < 1 || pid > 0x7fffffff) return 'UNKNOWN';
+  // Signal zero only tests existence. A reused PID cannot establish an emulator's identity or readiness.
+  try { process.kill(pid, 0); return 'EXISTS_UNVERIFIED'; }
+  catch (error) { return error.code === 'ESRCH' ? 'MISSING' : 'UNKNOWN'; }
+}
+
+export function diagnoseAndroid(env = process.env, probe = pidStatus) {
+  const id = env.REVERSELAB_ANDROID_ID;
+  guestPolicy(id);
+  const file = absolute(path.join(absolute(env.AGENTOS_HOME), 'registry.json'));
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || stat.nlink !== 1 || stat.size > 4 * 1024 * 1024) denied('INVALID_REGISTRY');
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (data.version !== 1 || !Array.isArray(data.environments)) denied('INVALID_REGISTRY');
+  const matches = data.environments.filter(row => row?.id === id);
+  if (matches.length !== 1) denied('GUEST_MISMATCH');
+  const guest = checkBinding(matches[0], id, absolute(env.REVERSELAB_AVD_PATH));
+  const managed = env.REVERSELAB_ANDROID_ACCESS !== 'standard' || !!guest.managedOwner;
+  const running = guest.status === 'running';
+  const stale = running && probe(guest.pid) === 'MISSING';
+  const reason = managed ? 'MANAGED_CONTROL_REQUIRED' : stale ? 'STALE_REGISTRY' : undefined;
+  return { guest: id, status: reason ? 'BLOCKED_ENV' : 'BINDING_ONLY', reason,
+    registry: stale ? 'STALE_RUNNING' : running ? 'RUNNING_UNVERIFIED' : 'NOT_RUNNING_OR_UNKNOWN',
+    adbReady: null };
 }
 
 export function guestPolicy(id) {

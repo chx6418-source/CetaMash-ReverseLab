@@ -29,8 +29,9 @@ DSH 应用版沿用 `apk_ads` 命名空间时，客户端可将工具显示为 `
 
 ### 结果解读
 
-- `aapt2.adComponents` 列出匹配到的清单项，保留前 24 项。`componentCount` 记录总数，超限时 `truncated` 为 `true`。
+- 从 0.2.1 起，`aapt2.componentCount` 统计所有声明的组件，`componentCounts` 分列 activity、activity-alias、service、receiver 和 provider。`adComponentCount` 和 `adMetadataCount` 分列前缀命中的组件和元数据。对应的 `adComponents` 和 `adMetadata` 各保留前 24 项，超限时 `truncated` 为 `true`。旧报告中的 `componentCount` 混合统计这两种命中，无法据此判断全部组件数。
 - `jadx.dexFiles` 是根目录 DEX 数。`indexedClasses` 是参与匹配的类数。每类 SDK 保留命中数及一个示例类名。
+- `ruleVersion` 标记规则版本。`findings` 按 SDK 汇总返回的 DEX、组件和元数据线索。DEX 与清单均命中时，静态置信度为 `MEDIUM`，其余为 `LOW`。清单截断会限制可见来源。`behavior` 始终为 `NOT_ASSESSED`。
 - `COMPLETE` 表示两个解析步骤都已完成。静态线索无法独立证明运行时弹窗来源，空匹配也不能排除动态加载。
 - `PARTIAL` 表示有可用证据，同时存在工具缺失、解析错误或列表截断。`FAILED` 表示没有可用结果。CLI 对应的退出码依次为 0、2、1。
 
@@ -38,7 +39,7 @@ DSH 应用版沿用 `apk_ads` 命名空间时，客户端可将工具显示为 `
 
 将 `REVERSELAB_SIGNING_PLUGIN` 指向本机受信任的通用签名插件工作目录，需包含 `src/backends.mjs`、工具配置及本地工具。仅在 APK 分析进程配置这个变量。适配器调用 `inspect('apk', ...)`，返回完整性、签名证书 SHA-256 和对齐检查结果，不接触私钥。配置后建议把超时时间设为 150 秒。
 
-当 `signature.integrity` 为 `VALID` 时，签名完整性检查通过。证书信任仍为 `NOT_ASSESSED`。未签名或无法通过验签时显示 `INVALID`。配置了验签插件但工具不可用时，`signature.status` 为 `FAILED`，其余分析成功时总体为 `PARTIAL`。
+有验签配置时，`doctor` 调用插件的 `health({format: 'apk'})` 并检查验签接口是否存在。工具不可用时 `checks.signing` 为 `UNAVAILABLE`，`configured` 为 `false`。缺省不启用验签。实际验签的 `signature.integrity` 为 `VALID` 时，签名完整性检查通过。证书信任仍为 `NOT_ASSESSED`。未签名或无法通过验签时显示 `INVALID`。配置了验签插件但工具不可用时，`signature.status` 为 `FAILED`，其余分析成功时总体为 `PARTIAL`。
 
 ### 独立 REA 入口
 
@@ -51,7 +52,17 @@ DSH 应用版沿用 `apk_ads` 命名空间时，客户端可将工具显示为 `
 
 工具不能指定引擎路径、输出目录或任意 REA 操作。Worker 内部只调用静态分析与原始证据导出。若工具响应超出交付上限，但引擎成功导出了可核对的原始记录，则标为 `COMPLETED_DELIVERY_LIMIT`。运行历史中的 `INCOMPLETE` 表示缺少提交记录或文件，`INVALID` 表示复核未通过。不会根据存档 PID 控制进程。
 
+每个 `mcp-rea` 进程只允许一个分析任务。等待期间仍可响应 `ping` 和匹配请求 ID 的 `notifications/cancelled`。取消后保留本机回执，不再向客户端发送该请求的响应。需要并发分析时使用独立进程。每次独立分析都重新核对完整引擎，当前请求只核对一次。
+
+`run-state.json` 记录阶段、开始时间、结束时间、失败代码和清理结果。失败、取消和超时在历史中分别显示 `FAILED`、`CANCELLED`、`TIMED_OUT`。`cleanup` 的 `not_started` 表示尚未尝试启动，`confirmed` 表示确认进程已退出，`unconfirmed` 表示无法确认。突然断电或宿主被强制结束时，缺少提交标记的运行保留为 `INCOMPLETE`。不得据此重放操作。
+
+`history [limit] [offset] [--verify]` 的页大小为 1 到 500，偏移量从 0 开始。旧记录没有开始时间时按起始文件修改时间排序。默认 CLI 摘要标记 `NOT_CHECKED`，只读取小型记录和当前页索引。`--verify` 会校验当前页已提交的记录。JS 接口 `history(workspace, { limit, offset, verify })` 为兼容原调用者默认启用复核。
+
+新索引把 `app`、`sourceDigest`、`startedAt` 和 `endedAt` 与运行状态及导出报告关联。`sourceDigest` 取自宿主读取的源目录清单，`targetSha256` 取自 REA 证据。默认 `shared` 模式下，大型 `tools/list` 响应以 SHA-256 命名并压缩保存在 `results/.rea-catalog`。`readTranscript(runId, workspace)` 返回原始字节。新索引复核会检查共享对象及完整协议的摘要。设置 `REVERSELAB_PROTOCOL_MODE=full` 可独立留存。0.2.0 记录只核对当时已有的绑定和证据包。
+
 ### 可选的 AgentOS Android 入口
+
+先用 `node bin/reverselab.mjs doctor-android` 只读检查本机登记和设备绑定。`STALE_RUNNING` 表示记录声称正在运行，但对应进程不存在。`RUNNING_UNVERIFIED` 表示仍缺少身份或就绪证据。`BINDING_ONLY` 仅确认登记匹配。诊断不连接 ADB，不更改登记。受管模式返回 `BLOCKED_ENV`、`MANAGED_CONTROL_REQUIRED` 和退出码 2，必须由宿主提供明确授权的受管启动和截图接口。不得为绕过此限制切换到普通模式。
 
 仅适用于管理员明确允许普通 ADB 的设备。服务别名建议为 `agentos_android`，第二个参数为 `mcp-android`，超时建议 250 秒。使用本机 AgentOS 插件的注册表和工具接口。每次调用都检查设备 ID、Android 后端、模拟器类型、AVD 名称、存储目录和注册路径。为避免跨设备操作，两个工具仅接受空对象 `{}`。
 
@@ -128,6 +139,8 @@ node bin/reverselab.mjs prepare ws-example ../workspace ../local/reverselab-pack
 | `compareAlternatives` | 对照已有的文件哈希与 Android 通知管理功能说明 |
 
 命令行 `offline <操作> <输入.json>` 处理本地 JSON 文件，最大 8 MiB。事件归一化与去重使用 `events`，弹窗归因使用 `popup`，功能对照使用 `alternatives`，网络回执验证使用 `network`，关联使用 `correlate`。输入字段见 [操作分派](../src/standalone/offline.js)。`profile` 可额外指定一个新的输出目录，生成 JSON、HTML、CSV、时间线和清单。
+
+`network` 的 `correlation` 字段可直接作为 `correlate` 的输入。每条已核验的数据包记录保留原方向、纳秒时间、运行和租约标识。初始输入缺少 NAT、来源、时钟、丢包和进程生存期依据时，结果为 `UNKNOWN_PROCESS`。关联上限为 1024 条流和 4096 条事件。观察报告的 `selfDigest` 使用去掉该字段后的 JSON 序列化值计算，复核报告和导出目录时都会检查。请保留字段顺序并另存清单摘要。
 
 ```sh
 node bin/reverselab.mjs offline profile examples/profile.json new-report

@@ -3,7 +3,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { respond } from '../src/mcp.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Readable, PassThrough } from 'node:stream';
+import { respond, serve } from '../src/mcp.js';
 
 function request(id, method, params) {
   return JSON.stringify({ jsonrpc: '2.0', id, method, params });
@@ -44,4 +48,41 @@ test('partial evidence stays visible, unexpected errors omit environment details
   const failed = await respond(line, async () => { throw Error('private-local-path'); });
   assert.equal(failed.result.isError, true);
   assert.doesNotMatch(JSON.stringify(failed), /private-local-path/);
+});
+
+test('MCP cancellation interrupts in-flight REA verification, keeps its state and still answers ping', async t => {
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'rl-cancel-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const workspace = path.join(root, 'workspace');
+  const engine = path.join(root, 'engine');
+  const results = path.join(workspace, 'results');
+  fs.mkdirSync(path.join(workspace, 'apps', 'demo'), { recursive: true });
+  fs.writeFileSync(path.join(workspace, 'apps', 'demo', 'index.js'), 'export const x = 1;');
+  fs.mkdirSync(results);
+  fs.mkdirSync(engine);
+  fs.writeFileSync(path.join(engine, 'engine-manifest.json'), '{}');
+  const vars = { REVERSELAB_ENGINE: engine, REVERSELAB_WORKSPACE: workspace,
+    REVERSELAB_MANIFEST_SHA256: '0'.repeat(64), REVERSELAB_PROTOCOL_MODE: 'full', REVERSELAB_RECEIPTS: '' };
+  const old = Object.fromEntries(Object.keys(vars).map(key => [key, process.env[key]]));
+  t.after(() => {
+    for (const [key, value] of Object.entries(old)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  Object.assign(process.env, vars);
+  const frames = [
+    request(1, 'tools/call', { name: 'analyze_javascript_application', arguments: { app: 'demo' } }),
+    request(undefined, 'notifications/cancelled', { requestId: 1 }),
+    request(2, 'ping'),
+  ];
+  let text = '';
+  const output = new PassThrough();
+  output.on('data', chunk => { text += chunk; });
+  await serve(Readable.from([frames.join('\n') + '\n']), output, 'mcp-rea');
+  const [id] = fs.readdirSync(results);
+  const state = JSON.parse(fs.readFileSync(path.join(results, id, 'run-state.json')));
+  assert.equal(state.status, 'cancelled');
+  assert.equal(state.cleanup, 'not_started');
+  assert.deepEqual(JSON.parse(text), { jsonrpc: '2.0', id: 2, result: {} });
 });

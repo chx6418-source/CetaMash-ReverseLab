@@ -45,7 +45,9 @@ function staticPage(report) {
   const titles = { parsed_javascript_files: '已解析 JavaScript 文件', relevant_files: '相关文件',
     parse_failures: '解析失败', skipped_javascript_files: '跳过的 JavaScript 文件', text_bytes_read: '读取文本字节数' };
   return header + '<h1>JavaScript 静态分析</h1><p>REA ' + escapeHtml(report.engineVersion) +
-    ' · ' + escapeHtml(report.status) + '</p><p>运行 <code>' + escapeHtml(report.runId) + '</code></p><table>' +
+    ' · ' + escapeHtml(report.status) + '</p><p>运行 <code>' + escapeHtml(report.runId) + '</code></p>' +
+    (report.app ? '<p>应用 ' + escapeHtml(report.app) + ' · ' + escapeHtml(report.startedAt) + ' 至 ' + escapeHtml(report.endedAt) +
+      '</p><p>源目录摘要 <code>' + escapeHtml(report.sourceDigest) + '</code></p>' : '') + '<table>' +
     Object.entries(titles).map(([key, title]) => row([title, report.summary[key] ?? '未知'])).join('') +
     '</table><h2>证据编号</h2><ol>' + report.evidenceIds.map(id => '<li><code>' + escapeHtml(id) + '</code></li>').join('') +
     '</ol><h2>原始证据包 SHA-256</h2><code>' + escapeHtml(report.bundleSha256) +
@@ -81,9 +83,9 @@ export function writeThreatProfileExport({ outDir, profile }) {
 }
 
 export function exportRun(id, workspace, outDir) {
-  const { index, bytes, summary } = readRun(id, workspace);
+  const { index, bytes, summary, binding } = readRun(id, workspace);
   const { engineVersion, assetDigest, status, evidenceIds, bundleSha256, targetSha256 } = index;
-  const report = { runId: id, engineVersion, assetDigest, status, targetSha256, summary, evidenceIds, bundleSha256 };
+  const report = { runId: id, ...binding, engineVersion, assetDigest, status, targetSha256, summary, evidenceIds, bundleSha256 };
   return writeExport(outDir, 'static', {
     'report.json': json(report), 'report.html': staticPage(report), 'evidence-bundle.json': bytes,
   });
@@ -103,6 +105,7 @@ export function verifyExportBundle(dir, expectedSha256) {
     if (file?.ref !== ref) invalid();
     const data = readData(path.join(root, ref));
     if (data.length !== file.bytes || sha256(data) !== file.sha256) invalid();
+    if (manifest.kind === 'observations' && ref === 'report.json') validateThreatProfile(JSON.parse(data.toString('utf8')));
   }
   return { status: 'CONSISTENT', kind: manifest.kind, files: names.length, manifestSha256: digest };
 }

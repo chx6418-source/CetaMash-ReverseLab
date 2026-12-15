@@ -1,6 +1,6 @@
 {
   "name": "reverselab",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "ReverseLab · 独立 REA 静态分析、只读 APK 广告分析、离线证据校验与可选 AgentOS 适配器",
   "type": "module",

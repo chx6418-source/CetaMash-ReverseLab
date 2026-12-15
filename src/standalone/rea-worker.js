@@ -3,6 +3,8 @@ import { spawn } from 'node:child_process';
 import { openSync, writeSync, closeSync, mkdirSync } from 'node:fs';
 import { dirname, join, parse } from 'node:path';
 import { reverseLabError } from '../reverselab/engine-assets.js';
+import { archiveProtocol } from './transcript.js';
+import metadata from '../../package.json' with { type: 'json' };
 
 const fail = code => reverseLabError(code, 'Local REA static analysis did not complete.');
 
@@ -38,6 +40,7 @@ export function createReaWorker({ assets, runRoot, signal, onProcessStart }) {
     throw cause;
   }
   let pending, closing, stopped = false, fatal, line = '', bytes = 0, seq = 0;
+  let offset = 0, catalog;
   const finished = new Promise(resolve => child.once('close', (code, reason) => {
     stopped = true;
     signal.removeEventListener('abort', abort);
@@ -74,12 +77,15 @@ export function createReaWorker({ assets, runRoot, signal, onProcessStart }) {
       for (let at; (at = line.indexOf('\n')) >= 0;) {
         const raw = line.slice(0, at);
         line = line.slice(at + 1);
+        const range = { offset, length: Buffer.byteLength(raw) + 1 };
+        offset += range.length;
         if (!raw.trim()) continue;
         const frame = JSON.parse(raw);
         if (frame.jsonrpc !== '2.0') throw fail('REA_PROTOCOL_ERROR');
         if (frame.method && !Object.hasOwn(frame, 'id')) continue;
         if (!pending || frame.id !== pending.id || frame.method) throw fail('REA_UNEXPECTED_FRAME');
         const slot = pending;
+        if (slot.method === 'tools/list' && Array.isArray(frame.result?.tools)) catalog = range;
         pending = null;
         if (frame.error || !frame.result) slot.reject(fail('REA_RPC_ERROR'));
         else slot.resolve(frame.result);
@@ -97,7 +103,7 @@ export function createReaWorker({ assets, runRoot, signal, onProcessStart }) {
     if (pending) throw fail('REA_REQUEST_PENDING');
     return new Promise((resolve, reject) => {
       const id = ++seq;
-      pending = { id, resolve, reject };
+      pending = { id, method, resolve, reject };
       try { send({ id, method, params }); } catch (error) { rejectPending(error); }
     });
   }
@@ -117,10 +123,15 @@ export function createReaWorker({ assets, runRoot, signal, onProcessStart }) {
   }
   return {
     pid: child.pid,
+    get exited() { return stopped; },
+    archive(mode) {
+      if (!stopped || fatal) throw fail('REA_EXIT_UNCONFIRMED');
+      return archiveProtocol(runRoot, catalog, mode);
+    },
     rawProtocolPath,
     async initialize() {
       const info = await request('initialize', {
-        protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'reverselab', version: '0.2.0' },
+        protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'reverselab', version: metadata.version },
       });
       if (info.serverInfo?.version !== assets.version) throw fail('REA_VERSION_MISMATCH');
       send({ method: 'notifications/initialized' });

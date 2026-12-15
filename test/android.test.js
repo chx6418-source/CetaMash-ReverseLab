@@ -12,6 +12,30 @@ const avd = path.resolve('lab', 'android', 'device.avd');
 const guest = { id, kind: 'emulator', backend: 'android', avdName: 'agentos-' + id, avdPath: avd,
   avdHome: path.resolve('lab', 'android', 'avd'), storageDir: path.resolve('lab') };
 
+test('managed diagnosis detects stale registry state without claiming device control or changing a lease', async t => {
+  const { diagnoseAndroid } = await import('../src/standalone/android.js');
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'rl-guest-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const device = path.join(root, 'android', 'device.avd');
+  fs.mkdirSync(device, { recursive: true });
+  const file = path.join(root, 'registry.json');
+  const row = { ...guest, avdPath: device, avdHome: path.join(root, 'android', 'avd'), storageDir: root,
+    status: 'running', pid: 1234, adbReady: true, managedOwner: { private: 'hidden' } };
+  const bytes = JSON.stringify({ version: 1, environments: [row] });
+  fs.writeFileSync(file, bytes);
+  const config = { ...env, AGENTOS_HOME: root, REVERSELAB_ANDROID_ACCESS: 'managed', REVERSELAB_AVD_PATH: device };
+  const result = diagnoseAndroid(config, () => 'MISSING');
+  assert.equal(result.status, 'BLOCKED_ENV');
+  assert.equal(result.reason, 'MANAGED_CONTROL_REQUIRED');
+  assert.equal(result.registry, 'STALE_RUNNING');
+  assert.equal(result.adbReady, null);
+  assert.equal(diagnoseAndroid(config, () => 'EXISTS_UNVERIFIED').registry, 'RUNNING_UNVERIFIED');
+  assert.doesNotMatch(JSON.stringify(result), /hidden|device\.avd/);
+  assert.equal(fs.readFileSync(file, 'utf8'), bytes);
+  fs.writeFileSync(file, JSON.stringify({ version: 1, environments: [row, row] }));
+  assert.throws(() => diagnoseAndroid(config), { code: 'GUEST_MISMATCH' });
+});
+
 test('the pinned Android device must match the full AgentOS storage and name binding', () => {
   assert.equal(checkGuest(guest, id, avd), guest);
   for (const field of Object.keys(guest)) {

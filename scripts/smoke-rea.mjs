@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
-import { exportRun, verifyExportBundle, history } from '../src/index.js';
+import { exportRun, verifyExportBundle, history, readTranscript } from '../src/index.js';
 
 const cli = fileURLToPath(new URL('../bin/reverselab.mjs', import.meta.url));
 const root = process.argv[2];
@@ -48,6 +48,7 @@ const reports = await Promise.all(['one', 'two'].map(app => run('analyze', app))
 assert.notEqual(reports[0].runId, reports[1].runId);
 assert.notEqual(reports[0].sourceDigest, reports[1].sourceDigest);
 assert.notEqual(reports[0].bundleSha256, reports[1].bundleSha256);
+const measurements = [];
 for (const report of reports) {
   assert.equal(report.status, 'COMPLETED');
   assert.equal(report.engineVersion, '6.8.0');
@@ -57,9 +58,25 @@ for (const report of reports) {
   const verify = await run('verify', report.runId);
   assert.equal(verify.status, 'CONSISTENT');
   assert.equal(verify.bundleSha256, report.bundleSha256);
+  assert.equal(verify.sourceDigest, report.sourceDigest);
+  const runRoot = path.join(root, 'results', report.runId);
+  const protocol = readTranscript(report.runId, root);
+  const compact = fs.statSync(path.join(runRoot, 'mcp-stdout.jsonl')).size;
+  assert.ok(compact < protocol.length);
+  const frames = protocol.toString('utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.ok(frames.some(frame => frame.result?.tools?.some(tool => tool.name === 'analyze_javascript_application')));
+  measurements.push({ originalBytes: protocol.length, compactBytes: compact });
   const dir = path.join(root, 'export-' + report.app);
   const saved = exportRun(report.runId, root, dir);
   assert.equal(verifyExportBundle(dir, saved.manifestSha256).status, 'CONSISTENT');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'report.json'))).sourceDigest, report.sourceDigest);
 }
+const shared = path.join(root, 'results', '.rea-catalog');
+const objects = fs.readdirSync(shared);
+assert.equal(objects.length, 1);
+const sharedBytes = fs.statSync(path.join(shared, objects[0])).size;
+assert.ok((await run('history', '1')).every(row => row.verification === 'NOT_CHECKED'));
+assert.equal((await run('history', '1', '1', '--verify')).length, 1);
 assert.equal(history(root).filter(row => row.status === 'CONSISTENT').length, 2);
-console.log(JSON.stringify({ status: 'PASS', runs: reports.map(({ runId, bundleSha256 }) => ({ runId, bundleSha256 })) }));
+console.log(JSON.stringify({ status: 'PASS', measurements, sharedBytes,
+  runs: reports.map(({ runId, bundleSha256 }) => ({ runId, bundleSha256 })) }));

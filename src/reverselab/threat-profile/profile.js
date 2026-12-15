@@ -155,11 +155,13 @@ export function buildThreatProfile(input = {}) {
     evidenceRefs,
     selfDigest: null,
   };
-  const body = {...profile};
-  delete body.selfDigest;
-  profile.selfDigest = digest(JSON.stringify(body));
+  profile.selfDigest = profileDigest(profile);
   validateThreatProfile(profile);
   return profile;
+}
+
+function profileDigest({ selfDigest, ...body }) {
+  return digest(JSON.stringify(body));
 }
 
 export function validateThreatProfile(profile) {
@@ -171,5 +173,6 @@ export function validateThreatProfile(profile) {
   if (profile.network?.c2?.status === 'SUSPECTED' && !profile.network.iocs?.some(ioc => ioc.role === 'EXTERNAL' && ioc.provenance === 'OBSERVED')) throw fail('THREAT_PROFILE_INVALID', 'Suspected C2 needs an observed external IOC.');
   if (profile.analysis?.status !== 'REA_AND_TUPLE_LINKS' && profile.network?.iocs?.length) throw fail('THREAT_PROFILE_INVALID', 'Network IOCs require the same-run REA/tuple analysis.');
   if (!profile.limitations?.some(item => /unknown|not_/i.test(item))) throw fail('THREAT_PROFILE_INVALID', 'Limitations must keep unknown fields explicit.');
+  if (profile.selfDigest !== profileDigest(profile)) throw fail('THREAT_DIGEST_MISMATCH', 'Profile digest is missing or inconsistent.');
   return profile;
 }

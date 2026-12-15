@@ -2,6 +2,7 @@
 import { access, lstat, realpath } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
+import { signingHealth } from './signature.js';
 
 export class InputError extends Error {}
 
@@ -42,8 +43,14 @@ async function available(name, value) {
   }
 }
 
-export async function doctor(config = configFromEnv()) {
+export async function checkTools(config) {
   const checks = {};
   for (const key of ['samples', 'aapt2', 'java', 'jadx']) checks[key] = await available(key, config[key]);
+  return checks;
+}
+
+export async function doctor(config = configFromEnv()) {
+  const checks = await checkTools(config);
+  if (config.signing) checks.signing = await signingHealth(config.signing);
   return { checks, configured: Object.values(checks).every(value => value === 'FOUND') };
 }

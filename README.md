@@ -46,13 +46,18 @@ node bin/reverselab.mjs doctor-rea
 $run = node bin/reverselab.mjs analyze demo | ConvertFrom-Json
 node bin/reverselab.mjs verify $run.runId
 node bin/reverselab.mjs history
+node bin/reverselab.mjs history 20 0 --verify
 $export = node bin/reverselab.mjs export $run.runId 'C:\lab\report-001' | ConvertFrom-Json
 node bin/reverselab.mjs verify-export 'C:\lab\report-001' $export.manifestSha256
 ```
 
 首次安装时请把清单摘要另存到可信配置。后续运行使用该固定值。工作区与引擎目录必须分开。应用放在 `apps/<名称>`，仅接收自包含的前端源码、JSON、HTML 和 CSS，排除链接、隐藏项和 `node_modules`。单文件上限 4 MiB，目录累计 16 MiB，最多 1024 个条目。导出目录必须不存在。
 
-每次运行在 `results/<runId>` 保留独立的初始记录、状态、原始协议、分析结果及证据包。进程退出并确认成功后写入 `index.json`。报告目录的 `report.html` 可离线打开。原始证据可能含文件路径与源码，请只在本机保存。需要验证两个工作进程时，运行 `node scripts/smoke-rea.mjs C:\lab\new-smoke-workspace`。
+每次分析先核对引擎文件。运行状态、分析结果和证据包保存在 `results/<runId>` 中，进程退出并确认成功后才提交 `index.json`。`history` 默认按开始时间倒序显示 50 条摘要。`history 20 0 --verify` 会复核最新 20 条已提交记录，下一页把偏移量改为 20。`verify <run-id>` 可单独复核一次运行。
+
+新记录默认把重复的大型 REA 工具清单压缩后共享在 `results/.rea-catalog`。备份时请保留整个 `results` 目录。`transcript <run-id>` 向标准输出写出还原后的原始协议。要让每次运行独立留存全部协议，请在分析前设 `REVERSELAB_PROTOCOL_MODE=full`。旧版记录可以原样读取。证据和协议可能含本机路径与源码，请只在本机保存。
+
+报告目录的 `report.html` 可离线打开。需要验证两个工作进程和共享清单时，运行 `node scripts/smoke-rea.mjs C:\lab\new-smoke-workspace`。
 
 ## 只读分析一个 APK
 
@@ -72,9 +77,9 @@ node bin/reverselab.mjs apk demo.apk
 
 本项目使用的 JAR SHA-256 为 `6e5eacf500b64292bfb73c49797c1958f6ee44646e43e868039ae7feb573ff75`。如需指定其他 Java 启动器，可设置 `REVERSELAB_JAVA` 的绝对路径。它优先于 `JAVA_HOME`。
 
-`doctor` 只检查配置与文件是否可用。实际分析会读取清单和 DEX 类名，检查九组广告 SDK 包名前缀，并核对输入文件前后的 SHA-256。单个文件上限为 256 MiB。工具不会安装或启动 APK。
+`doctor` 检查配置和工具文件。如果已配置受信任的通用签名插件，还会调用其 APK 工具健康检查。分析读取清单和 DEX 类名，检查九组广告 SDK 包名前缀，并核对输入文件前后的 SHA-256。单个文件上限为 256 MiB。工具不会安装或启动 APK。
 
-**如何理解结果**　例如，`INTERNET` 只表明应用声明了网络权限。某广告 SDK 包名前缀出现在 DEX 中，表明包中存在匹配的类。要确认具体弹窗由谁触发，还需要同次运行的观察记录。请同时阅读 `status` 和分项结果，尤其留意 `PARTIAL`。
+**如何理解结果**　`componentCount` 统计清单中声明的全部组件，`adComponentCount` 单列命中规则的组件，`adMetadataCount` 单列命中的元数据。单个空类也能命中包名前缀。`findings` 给出匹配来源和静态线索置信度，`behavior` 保持 `NOT_ASSESSED`。确认弹窗来源还需要同次运行的观察记录。请同时阅读 `status` 和分项结果，尤其留意 `PARTIAL`。
 
 ## 连接到 Agent
 

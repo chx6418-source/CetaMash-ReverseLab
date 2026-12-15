@@ -81,6 +81,39 @@ test('component truncation is explicit', () => {
   assert.equal(parsed.truncated, true);
 });
 
+test('manifest counts include ordinary components and exclude advertising metadata', () => {
+  const xml = manifestText.replace('com.google.android.gms.ads.Example', '.MainActivity') + [
+    '', '  E: activity-alias', '    A: android:name=".Alias"',
+    '  E: service', '    A: android:name="com.qq.e.ads.Test"',
+    '  E: meta-data', '    A: android:name="com.google.android.gms.ads.APPLICATION_ID"',
+  ].join('\n');
+  const result = parseManifest(xml);
+  assert.equal(result.componentCount, 3);
+  assert.deepEqual(result.componentCounts, { activity: 1, 'activity-alias': 1, service: 1, receiver: 0, provider: 0 });
+  assert.equal(result.adComponentCount, 1);
+  assert.deepEqual(result.adComponents.map(row => row.type), ['service']);
+  assert.equal(result.adMetadataCount, 1);
+  assert.equal(result.adMetadata[0].name, 'com.google.android.gms.ads.APPLICATION_ID');
+});
+
+test('a class prefix is a low-confidence static clue and a configured broken verifier is reported', async t => {
+  const { config, input } = await fixture(t);
+  const broken = { ...config, signing: path.join(config.samples, 'missing-provider') };
+  const check = await doctor(broken);
+  assert.equal(check.configured, false);
+  assert.equal(check.checks.signing, 'UNAVAILABLE');
+  const report = await analyzeApk(input, broken, async (_, args) =>
+    ({ stdout: args[0] === 'dump' ? manifestText.replace('com.google.android.gms.ads.Example', '.MainActivity') : dexText }));
+  assert.equal(report.aapt2.componentCount, 1);
+  assert.equal(report.aapt2.adComponentCount, 0);
+  assert.equal(report.status, 'PARTIAL');
+  assert.equal(report.signature.reason, 'VERIFIER_UNAVAILABLE');
+  assert.equal(report.findings[0].confidence, 'LOW');
+  assert.deepEqual(report.findings[0].sources, ['DEX_PREFIX']);
+  assert.equal(report.behavior, 'NOT_ASSESSED');
+  assert.match(report.ruleVersion, /^\d+\.\d+\.\d+$/);
+});
+
 test('two successful parsers report a digest and no machine path', async t => {
   const { config, input } = await fixture(t);
   const calls = [];

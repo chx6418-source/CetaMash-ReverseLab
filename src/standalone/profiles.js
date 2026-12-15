@@ -43,10 +43,10 @@ function receiptDirectory(profile) {
   return path.resolve(dir);
 }
 
-async function invoke(name, args, analyze) {
+async function invoke(name, args, analyze, signal) {
   switch (name) {
     case 'analyze_apk_ads': return { report: await analyze(args) };
-    case 'analyze_javascript_application': return { report: await analyzeApplication(args) };
+    case 'analyze_javascript_application': return { report: await analyzeApplication(args, undefined, { signal }) };
     case 'verify_run': {
       if (!args || typeof args.runId !== 'string' || Object.keys(args).length !== 1) throw new Error('Invalid run');
       return { report: verifyRun(args.runId, process.env.REVERSELAB_WORKSPACE) };
@@ -56,21 +56,23 @@ async function invoke(name, args, analyze) {
   }
 }
 
-export async function callTool(profile, name, args, analyze, publicError) {
+export async function callTool(profile, name, args, analyze, publicError, signal) {
   const dir = receiptDirectory(profile);
   const id = randomUUID();
   const options = { flag: 'wx', mode: 0o600, flush: true };
   const started = new Date().toISOString();
   let report, png;
   try {
-    ({ report, png } = await invoke(name, args, analyze));
+    ({ report, png } = await invoke(name, args, analyze, signal));
     if (png) {
       report.image = id + '.png';
       fs.writeFileSync(path.join(dir, report.image), png, options);
     }
   } catch (error) {
+    const status = profile === 'mcp-android' && error.code === 'MANAGED_CONTROL_REQUIRED' ? 'BLOCKED_ENV' :
+      error.code === 'REVERSELAB_CANCELLED' ? 'CANCELLED' : error.code === 'REVERSELAB_TIMEOUT' ? 'TIMED_OUT' : 'FAILED';
     report = profile === 'mcp' ? publicError(error) :
-      { status: 'FAILED', reason: /^[A-Z][A-Z0-9_]{1,70}$/.test(error.code ?? '') ? error.code : 'LOCAL_OPERATION_FAILED' };
+      { status, reason: /^[A-Z][A-Z0-9_]{1,70}$/.test(error.code ?? '') ? error.code : 'LOCAL_OPERATION_FAILED' };
     png = undefined;
   }
   if (dir) {
@@ -83,5 +85,5 @@ export async function callTool(profile, name, args, analyze, publicError) {
   if (png && process.env.REVERSELAB_RETURN_IMAGE === '1') {
     content.push({ type: 'image', mimeType: 'image/png', data: png.toString('base64') });
   }
-  return { content, isError: ['FAILED', 'NOT_READY'].includes(report.status) };
+  return { content, isError: ['FAILED', 'NOT_READY', 'BLOCKED_ENV', 'CANCELLED', 'TIMED_OUT'].includes(report.status) };
 }
